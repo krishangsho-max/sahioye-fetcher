@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
-import { canonicalUrl, match, parse } from "../adapters/sarkariresult.mjs";
+import * as sarkariresult from "../adapters/sarkariresult.mjs";
 import { matchLabel, suggestField } from "./labels.mjs";
+
+const { canonicalUrl } = sarkariresult;
+
+export class InvalidRecord extends Error {}
 
 const dateLabels = {
   notification: "Notification date", "apply-start": "Application start",
@@ -8,11 +12,19 @@ const dateLabels = {
   exam: "Exam date", "admit-card": "Admit card date"
 };
 
+const months = ["january", "february", "march", "april", "may", "june", "july", "august",
+  "september", "october", "november", "december"];
+
 export function day(raw) {
+  const written = raw.match(/^(\d{1,2})(?:st|nd|rd|th)? ([a-z]+) (\d{4})$/i);
+  if (written) {
+    const month = months.indexOf(written[2].toLowerCase()) + 1;
+    if (month) raw = `${written[1]}/${month}/${written[3]}`;
+  }
   const parts = raw.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/);
   const iso = parts ? [parts[3], parts[2].padStart(2, "0"), parts[1].padStart(2, "0")].join("-") : raw;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || new Date(iso).toJSON()?.slice(0, 10) !== iso) {
-    throw Error("Expected a real calendar date");
+    throw new InvalidRecord("Expected a real calendar date");
   }
   return iso;
 }
@@ -20,10 +32,10 @@ export function day(raw) {
 function number(raw, limit) {
   const clean = raw.replace(/^(?:₹|Rs\.?)\s*/i, "").replace(/\s*(?:\/-|rupees?|years?)$/i, "").trim();
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.00)?$/.test(clean)) {
-    throw Error("Expected a whole number");
+    throw new InvalidRecord("Expected a whole number");
   }
   const value = Number(clean.replaceAll(",", ""));
-  if (value < 0 || value > limit) throw Error("Value outside allowed range");
+  if (value < 0 || value > limit) throw new InvalidRecord("Value outside allowed range");
   return value;
 }
 
@@ -33,22 +45,28 @@ export function assertEvidence(snapshotText, rawValues) {
   }
 }
 
-function cycleIdentity(item, found) {
+function cycleIdentity(item, found, noticeNumber) {
   const years = [...new Set(item.title.match(/\b20\d{2}\b/g))];
   if (found.board === "ssc" && years.length === 1) return {
     id: `${found.exam_id}-${years[0]}`, year: Number(years[0]), rawYear: years[0]
   };
-  const cen = item.title.match(/\bCEN\s+(?:No\.?\s*)?(\d{2})\s*[/\-]\s*(20\d{2})\b/i);
+  const cenPattern = /\bCEN\s+(?:No\.?\s*)?(\d{2})\s*[/\-]\s*(20\d{2})\b/i;
+  const titleCen = item.title.match(cenPattern);
+  const tableCen = noticeNumber?.match(cenPattern);
+  if (titleCen && tableCen && (titleCen[1] !== tableCen[1] || titleCen[2] !== tableCen[2])) {
+    throw new InvalidRecord("Cycle year or CEN is ambiguous");
+  }
+  const cen = titleCen ?? tableCen;
   if (found.board === "rrb" && cen) return {
     id: `${found.exam_id}-cen-${cen[1]}-${cen[2]}`, year: Number(cen[2]), rawYear: cen[2], rawCen: cen[0]
   };
-  throw Error("Cycle year or CEN is ambiguous");
+  throw new InvalidRecord("Cycle year or CEN is ambiguous");
 }
 
-export function normalize(page, item, exams, run) {
-  const parsed = parse(page);
+export function normalize(page, item, exams, run, adapter = sarkariresult) {
+  const parsed = adapter.parse(page);
   run.snapshot_hash = createHash("sha256").update(page.html).digest("hex");
-  const found = match(item, exams);
+  const found = adapter.match(item, exams);
   const values = new Map();
   const suggestions = new Map();
   for (const { section, label, raw_value } of parsed.triples) {
@@ -65,23 +83,23 @@ export function normalize(page, item, exams, run) {
       continue;
     }
     if (/^(?:to be announced|not announced|available soon|जल्द जारी)$/i.test(raw_value)) continue;
-    if (values.has(field) && values.get(field) !== raw_value) throw Error(`Ambiguous field ${field}`);
+    if (values.has(field) && values.get(field) !== raw_value) throw new InvalidRecord(`Ambiguous field ${field}`);
     values.set(field, raw_value);
   }
   run.unmapped_labels = [...new Set(run.unmapped_labels)];
   if (!found || found.board !== item.board) {
     run.unmapped_labels.push(item.title);
-    throw Error("Exam requires a catalog match");
+    throw new InvalidRecord("Exam requires a catalog match");
   }
   const exam = exams.find(entry => entry.id === found.exam_id);
-  const { id, year, rawYear, rawCen } = cycleIdentity(item, found);
+  const { id, year, rawYear, rawCen } = cycleIdentity(item, found, values.get("notice-number"));
   const dateValue = values.get("notification") ?? (new Set(parsed.timestamps).size === 1 ? parsed.timestamps[0] : undefined);
-  if (!dateValue) throw Error("Source date is missing from snapshot");
+  if (!dateValue) throw new InvalidRecord("Source date is missing from snapshot");
   const evidence = { "cycle.year": rawYear, "documents[0].pdf_date": dateValue };
   if (rawCen) evidence["cycle.id"] = rawCen;
   const document = {
     pdf_url: canonicalUrl(page.url), pdf_title: `${exam.name.en} ${year} source`,
-    pdf_date: day(dateValue.slice(0, 10)), dates: []
+    pdf_date: day(/^\d{4}-\d{2}-\d{2}T/.test(dateValue) ? dateValue.slice(0, 10) : dateValue), dates: []
   };
   const age = {};
   for (const [field, raw] of values) {
@@ -105,7 +123,7 @@ export function normalize(page, item, exams, run) {
   }
   const start = document.dates.find(date => date.kind === "apply-start")?.start;
   const end = document.dates.find(date => date.kind === "apply-end")?.start;
-  if (start && end && end < start) throw Error("Application deadline precedes application start");
+  if (start && end && end < start) throw new InvalidRecord("Application deadline precedes application start");
   assertEvidence(parsed.snapshotText, evidence);
   for (const [field, raw] of Object.entries(evidence)) {
     const at = parsed.snapshotText.indexOf(raw);
@@ -114,7 +132,7 @@ export function normalize(page, item, exams, run) {
   }
   run.fields_found = document.dates.length + Number(!!document.fee) +
     Number(!!document.vacancies) + (document.age ? 3 : 0);
-  if (!run.fields_found) throw Error("No publishable fields");
+  if (!run.fields_found) throw new InvalidRecord("No publishable fields");
   const file = {
     version: 1, source_type: "competitor", exam: null,
     cycle: { id, exam: exam.id, year, name_en: `${exam.name.en} ${year}`, name_hi: `${exam.name.hi} ${year}` },

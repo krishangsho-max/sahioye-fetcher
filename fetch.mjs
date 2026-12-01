@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { call } from "./hub.mjs";
-import { httpReader } from "./adapters/sarkariresult.mjs";
-import { normalize } from "./normalize/cycle.mjs";
+import { adapters, reader, sources } from "./adapters/index.mjs";
+import { InvalidRecord, normalize } from "./normalize/cycle.mjs";
 import { dataPath, exams, gate, git } from "./data.mjs";
 
 const data = resolve(process.env.DATA_CHECKOUT ?? "data");
@@ -16,18 +16,18 @@ const save = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(val
 async function prepare() {
   await mkdir(artifacts, { recursive: true });
   const catalog = await exams(data);
-  const read = httpReader();
   const { open_tasks } = await call("get_my_tasks");
   const tasks = open_tasks.filter(task => ["fetch_competitor", "refetch"].includes(task.type) &&
-    Number.isSafeInteger(task.id) && task.id > 0 && task.status !== "working" &&
-    ["SSC_SOURCE_ID", "RRB_SOURCE_ID"].some(key => process.env[key] && process.env[key] === task.source_id));
+    Number.isSafeInteger(task.id) && task.id > 0 && task.status !== "working");
   let failed = false;
-  for (const task of tasks.slice(0, 30)) {
+  let readyOrder = 0;
+
+  async function prepareTask(task, adapter, read) {
     const dir = join(artifacts, String(task.id));
     await mkdir(dir, { recursive: true });
     const started = await call("start_task", { task_id: task.id });
     const run = {
-      task_id: task.id, source_id: task.source_id,
+      task_id: task.id, source_id: task.source_id, adapter: adapter.meta.id,
       started_at: new Date().toISOString(), artifact_run_id,
       unmapped_labels: [], snippets: {}, field_sources: {}, fields_found: 0
     };
@@ -35,22 +35,41 @@ async function prepare() {
       const page = await read(task.payload.url);
       await writeFile(join(dir, "snapshot.html"), page.html);
       run.snapshot_hash = createHash("sha256").update(page.html).digest("hex");
-      const { file, suggestions, official_links } = normalize(page, task.payload, catalog, run);
-      const conflicts = await gate(data, file, task.id);
+      const { file, suggestions, official_links } = normalize(page, task.payload, catalog, run, adapter);
+      const conflicts = await gate(data, file, task.id, adapter.meta.id);
       const board = task.payload.board;
       const record_id = file.cycle.id;
       // Store the plan-defined handoff values with the run until the Hub exposes worker task creation.
       await save(dir, "handoff.json", { schema_field: suggestions, fetch_official: { record_id, official_links, board }, conflicts });
-      await save(dir, "proposal.json", { file, item: task.payload, lease_until: started.lease_until });
+      run.ready_order = readyOrder++;
+      await save(dir, "proposal.json", { file, item: task.payload, url: page.url, lease_until: started.lease_until });
       run.status = "success";
     } catch (error) {
       console.error(`Task ${task.id}: ${error.message}`);
       run.status = "failed";
-      run.error_code = "fetch_failed";
-      failed = true;
+      const invalid = error instanceof InvalidRecord;
+      run.error_code = invalid ? "invalid_record" : "fetch_failed";
+      if (!invalid) failed = true;
     } finally {
       run.ended_at = new Date().toISOString();
       await save(dir, "run.json", run);
+    }
+  }
+  const groups = await Promise.allSettled(adapters.map(async adapter => {
+    const ids = new Set(sources(adapter).map(source => source.source_id).filter(Boolean));
+    const read = reader(adapter);
+    try {
+      for (const task of tasks.filter(task => ids.has(task.source_id)).slice(0, adapter.meta.max_pages)) {
+        await prepareTask(task, adapter, read);
+      }
+    } finally {
+      await read.close?.();
+    }
+  }));
+  for (const result of groups) {
+    if (result.status === "rejected") {
+      console.error(result.reason);
+      failed = true;
     }
   }
   await save(artifacts, "complete.json", { failed });
@@ -64,36 +83,36 @@ async function publish() {
     const dir = join(artifacts, name);
     return { dir, run: JSON.parse(await readFile(join(dir, "run.json"), "utf8")) };
   }));
-  if (failed || runs.some(({ run }) => run.status !== "success")) {
-    for (const { run } of runs.filter(({ run }) => run.status === "failed")) {
-      await call("submit_result", {
-        task_id: run.task_id, result: JSON.stringify(run), error_code: run.error_code,
-        fields_found: run.fields_found, artifact_run_id
-      });
-    }
-    throw Error("A fetch failed. No data PRs opened for this run.");
+  for (const { run } of runs.filter(({ run }) => run.status === "failed")) {
+    await call("submit_result", {
+      task_id: run.task_id, result: JSON.stringify(run), error_code: run.error_code,
+      fields_found: run.fields_found, artifact_run_id
+    });
   }
+  if (failed) throw Error("A fetch failed. No data PRs opened for this run.");
 
   // Recheck all proposals before the first write to GitHub.
   git(data, "fetch", "origin", "main:refs/remotes/origin/main");
   const ready = [];
   const catalog = await exams(data);
-  for (const { dir, run } of runs) {
-    const { file, item, lease_until } = JSON.parse(await readFile(join(dir, "proposal.json"), "utf8"));
+  for (const { dir, run } of runs.filter(({ run }) => run.status === "success").sort((a, b) => a.run.ready_order - b.run.ready_order)) {
+    const { file, item, url, lease_until } = JSON.parse(await readFile(join(dir, "proposal.json"), "utf8"));
     const html = await readFile(join(dir, "snapshot.html"), "utf8");
-    const recalculated = normalize({ url: item.url, html }, item, catalog, {
+    const adapter = adapters.find(entry => entry.meta.id === run.adapter);
+    if (!adapter) throw Error("Unexpected proposal adapter");
+    const recalculated = normalize({ url, html }, item, catalog, {
       unmapped_labels: [], snippets: {}, field_sources: {}
-    });
+    }, adapter);
     if (createHash("sha256").update(html).digest("hex") !== run.snapshot_hash ||
         JSON.stringify(file) !== JSON.stringify(recalculated.file)) throw Error("Proposal evidence changed");
-    await gate(data, file, run.task_id);
+    await gate(data, file, run.task_id, run.adapter);
     ready.push({ dir, run, file, lease_until });
   }
 
   for (const { dir, run, file, lease_until } of ready) {
     if (!(Date.parse(lease_until) > Date.now())) throw Error(`Task ${run.task_id} lease expired`);
     const branch = `fetcher/task-${run.task_id}`;
-    const path = dataPath(file, run.task_id);
+    const path = dataPath(file, run.task_id, run.adapter);
     const repository = process.env.DATA_REPOSITORY;
     if (!/^krishangsho-max\/sahioye-data-(?:codex|arena|antigravity)$/.test(repository ?? "")) {
       throw Error("Configure one of the plan’s data repositories");

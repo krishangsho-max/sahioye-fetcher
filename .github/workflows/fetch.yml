@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sarkariresult-http
+  group: competitor-fetcher
   cancel-in-progress: false
 
 jobs:
@@ -34,6 +34,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - uses: actions/create-github-app-token@v2
         id: app
         with:
@@ -57,6 +58,8 @@ jobs:
           HUB_WORKER_TOKEN: ${{ secrets.HUB_WORKER_TOKEN }}
           SSC_SOURCE_ID: ${{ vars.SSC_SOURCE_ID }}
           RRB_SOURCE_ID: ${{ vars.RRB_SOURCE_ID }}
+          TESTBOOK_SSC_SOURCE_ID: ${{ vars.TESTBOOK_SSC_SOURCE_ID }}
+          TESTBOOK_RRB_SOURCE_ID: ${{ vars.TESTBOOK_RRB_SOURCE_ID }}
       - uses: actions/upload-artifact@v4
         id: snapshots
         if: ${{ !cancelled() }}

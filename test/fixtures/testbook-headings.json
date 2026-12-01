@@ -1,0 +1,29 @@
+{
+  "triples": [
+    {
+      "section": "Important Dates",
+      "label": "Notification Date",
+      "raw_value": "2099-01-10"
+    },
+    {
+      "section": "Important Dates",
+      "label": "Admit Card Available",
+      "raw_value": "2099-03-04"
+    },
+    {
+      "section": "Application Fee",
+      "label": "सामान्य",
+      "raw_value": "₹125"
+    },
+    {
+      "section": "Important Links",
+      "label": "Unmapped Link",
+      "raw_value": "/news/sample/"
+    }
+  ],
+  "links": {
+    "notice": "https://ssc.gov.in/demo.pdf"
+  },
+  "timestamps": [],
+  "items": []
+}

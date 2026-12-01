@@ -11,14 +11,14 @@ export async function exams(data) {
   return tables.flat();
 }
 
-export const dataPath = (file, task) => `cycles/${file.cycle.id}-sarkariresult-${task}.json`;
+export const dataPath = (file, task, adapter = "sarkariresult") => `cycles/${file.cycle.id}-${adapter}-${task}.json`;
 
-export async function gate(data, file, task) {
+export async function gate(data, file, task, adapter) {
   const cwd = await mkdtemp(join(tmpdir(), "fetcher-g1-"));
   try {
     git(data, "worktree", "add", "--detach", cwd, "origin/main");
     await mkdir(join(cwd, "cycles"), { recursive: true });
-    const path = dataPath(file, task);
+    const path = dataPath(file, task, adapter);
     await writeFile(join(cwd, path), JSON.stringify(file, null, 2) + "\n");
     // Preview only this proposal. Older inbox files can mask its conflicts.
     const inbox = await mkdtemp(join(tmpdir(), "fetcher-inbox-"));

@@ -137,7 +137,7 @@ export function parse(page) {
 
 export async function self_test() {
   const dir = new URL("../test/fixtures/", import.meta.url);
-  const files = (await readdir(dir)).filter(file => file.endsWith(".html"));
+  const files = (await readdir(dir)).filter(file => file.endsWith(".html") && !file.startsWith("testbook-"));
   assert.ok(files.length >= 5);
   for (const file of files) {
     const page = { url: "https://www.sarkariresult.com/example/", html: await readFile(new URL(file, dir), "utf8") };

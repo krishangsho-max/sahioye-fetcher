@@ -1,0 +1,27 @@
+{
+  "triples": [
+    {
+      "section": "Important Dates",
+      "label": "Notification Date",
+      "raw_value": "10th January 2099"
+    },
+    {
+      "section": "Important Dates",
+      "label": "Application Start Date",
+      "raw_value": "11/01/2099"
+    },
+    {
+      "section": "Important Dates",
+      "label": "आवेदन की अंतिम तिथि",
+      "raw_value": "09/02/2099"
+    },
+    {
+      "section": "Important Dates",
+      "label": "Unmapped milestone",
+      "raw_value": "11/03/2099"
+    }
+  ],
+  "links": {},
+  "timestamps": [],
+  "items": []
+}

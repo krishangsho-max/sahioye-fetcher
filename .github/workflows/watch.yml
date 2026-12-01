@@ -9,14 +9,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: sarkariresult-http
+  group: competitor-fetcher
   cancel-in-progress: false
 
 jobs:
   watch:
     if: vars.FETCHER_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +26,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - uses: actions/checkout@v4
         with:
           repository: ${{ vars.DATA_REPOSITORY }}
@@ -40,3 +41,7 @@ jobs:
           RRB_LIST_URL: ${{ vars.RRB_LIST_URL }}
           SSC_SOURCE_ID: ${{ vars.SSC_SOURCE_ID }}
           RRB_SOURCE_ID: ${{ vars.RRB_SOURCE_ID }}
+          TESTBOOK_SSC_SOURCE_ID: ${{ vars.TESTBOOK_SSC_SOURCE_ID }}
+          TESTBOOK_RRB_SOURCE_ID: ${{ vars.TESTBOOK_RRB_SOURCE_ID }}
+          TESTBOOK_SSC_LIST_URL: ${{ vars.TESTBOOK_SSC_LIST_URL }}
+          TESTBOOK_RRB_LIST_URL: ${{ vars.TESTBOOK_RRB_LIST_URL }}

@@ -1,9 +1,9 @@
 {
   "Important Dates": {
-    "notification": ["Notification Date", "Notice Date", "अधिसूचना तिथि"],
-    "apply-start": ["Application Begin", "Apply Online Start", "आवेदन प्रारंभ"],
-    "apply-end": ["Last Date for Apply Online", "Last Date to Apply Online", "आवेदन की अंतिम तिथि"],
-    "fee-end": ["Last Date Pay Exam Fee", "Fee Payment Last Date", "शुल्क भुगतान की अंतिम तिथि"],
+    "notification": ["Notification Date", "Notice Date", "Notification Release Date", "अधिसूचना तिथि"],
+    "apply-start": ["Application Begin", "Apply Online Start", "Application Start Date", "Apply Online Start Date", "आवेदन प्रारंभ"],
+    "apply-end": ["Last Date for Apply Online", "Last Date to Apply Online", "Last Date to Apply", "Application End Date", "आवेदन की अंतिम तिथि"],
+    "fee-end": ["Last Date Pay Exam Fee", "Fee Payment Last Date", "Last Date for Fee Payment", "शुल्क भुगतान की अंतिम तिथि"],
     "exam": ["Exam Date", "परीक्षा तिथि"],
     "admit-card": ["Admit Card Available", "प्रवेश पत्र तिथि"]
   },
@@ -17,6 +17,9 @@
   },
   "Vacancy Details": {
     "vacancies.total": ["Total Post", "Total Posts", "Total Vacancies", "कुल पद", "कुल रिक्तियां"]
+  },
+  "Recruitment Overview": {
+    "notice-number": ["Advertisement Number", "CEN Number", "विज्ञापन संख्या"]
   },
   "Important Links": {
     "apply_url": ["Apply Online", "ऑनलाइन आवेदन"],
