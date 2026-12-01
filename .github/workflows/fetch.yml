@@ -1,0 +1,72 @@
+name: Fetch
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_run:
+    workflows: [Watch]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sarkariresult-http
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    if: >-
+      vars.FETCHER_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      DATA_REPOSITORY: ${{ vars.DATA_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.FETCHER_APP_ID }}
+          private-key: ${{ secrets.FETCHER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.DATA_REPOSITORY_NAME }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.DATA_REPOSITORY }}
+          ref: main
+          path: data
+          token: ${{ steps.app.outputs.token }}
+          fetch-depth: 0
+      - run: node fetch.mjs prepare
+        id: prepare
+        env:
+          HUB_MCP_URL: ${{ vars.HUB_MCP_URL }}
+          HUB_WORKER_TOKEN: ${{ secrets.HUB_WORKER_TOKEN }}
+          SSC_SOURCE_ID: ${{ vars.SSC_SOURCE_ID }}
+          RRB_SOURCE_ID: ${{ vars.RRB_SOURCE_ID }}
+      - uses: actions/upload-artifact@v4
+        id: snapshots
+        if: ${{ !cancelled() }}
+        with:
+          name: fetch-snapshots-${{ github.run_attempt }}
+          path: artifacts/
+          retention-days: 90
+      - run: node fetch.mjs publish
+        if: ${{ !cancelled() && steps.snapshots.outcome == 'success' && (steps.prepare.outcome == 'success' || steps.prepare.outcome == 'failure') }}
+        env:
+          HUB_MCP_URL: ${{ vars.HUB_MCP_URL }}
+          HUB_WORKER_TOKEN: ${{ secrets.HUB_WORKER_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}

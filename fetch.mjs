@@ -1,0 +1,144 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { call } from "./hub.mjs";
+import { httpReader } from "./adapters/sarkariresult.mjs";
+import { normalize } from "./normalize/cycle.mjs";
+import { dataPath, exams, gate, git } from "./data.mjs";
+
+const data = resolve(process.env.DATA_CHECKOUT ?? "data");
+const artifacts = resolve("artifacts");
+const artifact_run_id = process.env.GITHUB_RUN_ID;
+if (!/^\d+$/.test(artifact_run_id ?? "")) throw Error("GITHUB_RUN_ID is required");
+const save = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value, null, 2) + "\n");
+
+async function prepare() {
+  await mkdir(artifacts, { recursive: true });
+  const catalog = await exams(data);
+  const read = httpReader();
+  const { open_tasks } = await call("get_my_tasks");
+  const tasks = open_tasks.filter(task => ["fetch_competitor", "refetch"].includes(task.type) &&
+    Number.isSafeInteger(task.id) && task.id > 0 && task.status !== "working" &&
+    ["SSC_SOURCE_ID", "RRB_SOURCE_ID"].some(key => process.env[key] && process.env[key] === task.source_id));
+  let failed = false;
+  for (const task of tasks.slice(0, 30)) {
+    const dir = join(artifacts, String(task.id));
+    await mkdir(dir, { recursive: true });
+    const started = await call("start_task", { task_id: task.id });
+    const run = {
+      task_id: task.id, source_id: task.source_id,
+      started_at: new Date().toISOString(), artifact_run_id,
+      unmapped_labels: [], snippets: {}, field_sources: {}, fields_found: 0
+    };
+    try {
+      const page = await read(task.payload.url);
+      await writeFile(join(dir, "snapshot.html"), page.html);
+      run.snapshot_hash = createHash("sha256").update(page.html).digest("hex");
+      const { file, suggestions, official_links } = normalize(page, task.payload, catalog, run);
+      const conflicts = await gate(data, file, task.id);
+      const board = task.payload.board;
+      const record_id = file.cycle.id;
+      // Store the plan-defined handoff values with the run until the Hub exposes worker task creation.
+      await save(dir, "handoff.json", { schema_field: suggestions, fetch_official: { record_id, official_links, board }, conflicts });
+      await save(dir, "proposal.json", { file, item: task.payload, lease_until: started.lease_until });
+      run.status = "success";
+    } catch (error) {
+      console.error(`Task ${task.id}: ${error.message}`);
+      run.status = "failed";
+      run.error_code = "fetch_failed";
+      failed = true;
+    } finally {
+      run.ended_at = new Date().toISOString();
+      await save(dir, "run.json", run);
+    }
+  }
+  await save(artifacts, "complete.json", { failed });
+  if (failed) process.exitCode = 1;
+}
+
+async function publish() {
+  const { failed } = JSON.parse(await readFile(join(artifacts, "complete.json"), "utf8"));
+  const dirs = (await readdir(artifacts)).filter(name => /^\d+$/.test(name)).sort((a, b) => Number(a) - Number(b));
+  const runs = await Promise.all(dirs.map(async name => {
+    const dir = join(artifacts, name);
+    return { dir, run: JSON.parse(await readFile(join(dir, "run.json"), "utf8")) };
+  }));
+  if (failed || runs.some(({ run }) => run.status !== "success")) {
+    for (const { run } of runs.filter(({ run }) => run.status === "failed")) {
+      await call("submit_result", {
+        task_id: run.task_id, result: JSON.stringify(run), error_code: run.error_code,
+        fields_found: run.fields_found, artifact_run_id
+      });
+    }
+    throw Error("A fetch failed. No data PRs opened for this run.");
+  }
+
+  // Recheck all proposals before the first write to GitHub.
+  git(data, "fetch", "origin", "main:refs/remotes/origin/main");
+  const ready = [];
+  const catalog = await exams(data);
+  for (const { dir, run } of runs) {
+    const { file, item, lease_until } = JSON.parse(await readFile(join(dir, "proposal.json"), "utf8"));
+    const html = await readFile(join(dir, "snapshot.html"), "utf8");
+    const recalculated = normalize({ url: item.url, html }, item, catalog, {
+      unmapped_labels: [], snippets: {}, field_sources: {}
+    });
+    if (createHash("sha256").update(html).digest("hex") !== run.snapshot_hash ||
+        JSON.stringify(file) !== JSON.stringify(recalculated.file)) throw Error("Proposal evidence changed");
+    await gate(data, file, run.task_id);
+    ready.push({ dir, run, file, lease_until });
+  }
+
+  for (const { dir, run, file, lease_until } of ready) {
+    if (!(Date.parse(lease_until) > Date.now())) throw Error(`Task ${run.task_id} lease expired`);
+    const branch = `fetcher/task-${run.task_id}`;
+    const path = dataPath(file, run.task_id);
+    const repository = process.env.DATA_REPOSITORY;
+    if (!/^krishangsho-max\/sahioye-data-(?:codex|arena|antigravity)$/.test(repository ?? "")) {
+      throw Error("Configure one of the plan’s data repositories");
+    }
+    const content = JSON.stringify(file, null, 2);
+    const gh = (...args) => execFileSync("gh", args, { cwd: data, encoding: "utf8" }).trim();
+    const existing = JSON.parse(gh("pr", "list", "--repo", repository, "--head", branch,
+      "--state", "all", "--json", "number,url,state"));
+    const prior = existing.find(pr => pr.state !== "CLOSED");
+    let pr_url = prior?.url;
+    if (prior) {
+      git(data, "fetch", "origin", `refs/pull/${prior.number}/head`);
+      if (git(data, "show", `FETCH_HEAD:${path}`) !== content) throw Error("Existing task PR differs");
+    } else {
+      git(data, "checkout", "--detach", "origin/main");
+      await mkdir(join(data, "cycles"), { recursive: true });
+      await writeFile(join(data, path), content + "\n");
+      git(data, "add", "--", path);
+      git(data, "-c", "user.name=Sahioye Fetcher", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+        "commit", "-m", `Fetch ${file.cycle.id}`);
+      const tracked = git(data, "ls-remote", "origin", `refs/heads/${branch}`);
+      if (tracked) {
+        git(data, "fetch", "origin", `refs/heads/${branch}`);
+        if (git(data, "show", `FETCH_HEAD:${path}`) !== content) throw Error("Existing task branch differs");
+      } else {
+        git(data, "push", "origin", `HEAD:refs/heads/${branch}`);
+      }
+      const { conflicts } = JSON.parse(await readFile(join(dir, "handoff.json"), "utf8"));
+      pr_url = gh("pr", "create", "--repo", repository, "--base", "main", "--head", branch,
+        "--title", `Fetch ${file.cycle.id}`, "--body", [
+          "Tentative competitor values. Format v1 and snapshot gates passed.",
+          `Actions run: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${artifact_run_id}`,
+          ...conflicts
+        ].join("\n\n"));
+    }
+    const handoff = JSON.parse(await readFile(join(dir, "handoff.json"), "utf8"));
+    await call("submit_result", {
+      task_id: run.task_id, fields_found: run.fields_found, artifact_run_id, deploy_ok: true,
+      result: JSON.stringify({ record_id: file.cycle.id, pr_url, fields_found: run.fields_found,
+        unmapped_labels: run.unmapped_labels, deploy_ok: true }),
+      notes: JSON.stringify({ snapshot_hash: run.snapshot_hash, snippets: run.snippets, ...handoff })
+    });
+  }
+}
+
+if (process.argv[2] === "prepare") await prepare();
+else if (process.argv[2] === "publish") await publish();
+else throw Error("Expected prepare or publish");

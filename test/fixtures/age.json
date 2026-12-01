@@ -1,0 +1,21 @@
+{
+  "triples": [
+    {
+      "section": "Age Limit",
+      "label": "न्यूनतम आयु",
+      "raw_value": "18 Years"
+    },
+    {
+      "section": "Age Limit",
+      "label": "Maximum Age",
+      "raw_value": "27 Years"
+    },
+    {
+      "section": "Age Limit",
+      "label": "Age as on",
+      "raw_value": "01/08/2099"
+    }
+  ],
+  "links": {},
+  "items": []
+}

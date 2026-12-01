@@ -1,0 +1,16 @@
+{
+  "triples": [
+    {
+      "section": "Application Fee",
+      "label": "General / OBC",
+      "raw_value": "₹125"
+    },
+    {
+      "section": "Vacancy Details",
+      "label": "कुल पद",
+      "raw_value": "1,250"
+    }
+  ],
+  "links": {},
+  "items": []
+}

@@ -1,0 +1,26 @@
+{
+  "Important Dates": {
+    "notification": ["Notification Date", "Notice Date", "अधिसूचना तिथि"],
+    "apply-start": ["Application Begin", "Apply Online Start", "आवेदन प्रारंभ"],
+    "apply-end": ["Last Date for Apply Online", "Last Date to Apply Online", "आवेदन की अंतिम तिथि"],
+    "fee-end": ["Last Date Pay Exam Fee", "Fee Payment Last Date", "शुल्क भुगतान की अंतिम तिथि"],
+    "exam": ["Exam Date", "परीक्षा तिथि"],
+    "admit-card": ["Admit Card Available", "प्रवेश पत्र तिथि"]
+  },
+  "Application Fee": {
+    "fee.general": ["General", "General / OBC", "General / OBC / EWS", "सामान्य", "सामान्य / ओबीसी / ईडब्ल्यूएस"]
+  },
+  "Age Limit": {
+    "age.min": ["Minimum Age", "न्यूनतम आयु"],
+    "age.max": ["Maximum Age", "अधिकतम आयु"],
+    "age.as_on": ["Age as on", "आयु की गणना"]
+  },
+  "Vacancy Details": {
+    "vacancies.total": ["Total Post", "Total Posts", "Total Vacancies", "कुल पद", "कुल रिक्तियां"]
+  },
+  "Important Links": {
+    "apply_url": ["Apply Online", "ऑनलाइन आवेदन"],
+    "notice": ["Download Notification", "Notification", "अधिसूचना डाउनलोड"],
+    "official": ["Official Website", "Official Site", "आधिकारिक वेबसाइट"]
+  }
+}

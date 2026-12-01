@@ -1,0 +1,26 @@
+{
+  "triples": [
+    {
+      "section": "Important Dates",
+      "label": "Notification Date",
+      "raw_value": "10/01/2099"
+    },
+    {
+      "section": "Important Dates",
+      "label": "Application Begin",
+      "raw_value": "11/01/2099"
+    },
+    {
+      "section": "Important Dates",
+      "label": "Last Date for Apply Online",
+      "raw_value": "09/02/2099"
+    },
+    {
+      "section": "Important Dates",
+      "label": "Exam Dtae",
+      "raw_value": "04/05/2099"
+    }
+  ],
+  "links": {},
+  "items": []
+}
