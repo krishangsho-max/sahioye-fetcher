@@ -7,7 +7,7 @@ const catalog = await exams(process.env.DATA_CHECKOUT ?? "data");
 async function collect(adapter) {
   const configured = sources(adapter);
   if (adapter.meta.mode === "browser" && configured.every(source => !source.source_id)) return [];
-  const read = reader(adapter);
+  const read = adapter.listReader?.() ?? reader(adapter);
   const pages = new Map();
   try {
     const reports = [];

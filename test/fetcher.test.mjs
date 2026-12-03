@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { httpReader, match, self_test } from "../adapters/sarkariresult.mjs";
+import { httpReader, list, listReader, match, self_test } from "../adapters/sarkariresult.mjs";
 import { normalize, assertEvidence, day } from "../normalize/cycle.mjs";
 import { matchLabel } from "../normalize/labels.mjs";
 
@@ -30,6 +30,52 @@ test("HTTP requests are serialized and capped at 30", async () => {
   await assert.rejects(read(url), /Page limit/);
   await assert.rejects(read("https://sarkariresult.com.example.invalid/"), /host/);
   assert.deepEqual(starts, Array.from({ length: 30 }, (_, index) => index * 5000));
+});
+
+test("SarkariResult list reader uses browser HTML only after HTTP 403", async () => {
+  const html = await fixture("list");
+  const expected = JSON.parse(await readFile(new URL("./fixtures/list.json", import.meta.url), "utf8"));
+  let status = 200;
+  let browserStatus = 200;
+  let navigations = 0;
+  let closed = 0;
+  const read = listReader({
+    wait: async () => {},
+    request: async () => new Response(status === 200 ? html : "Blocked", { status }),
+    launch: async () => ({
+      close: async () => { closed++; },
+      newContext: async () => ({
+        route: async () => {},
+        close: async () => {},
+        newPage: async () => ({
+          goto: async href => {
+            assert.equal(href, url);
+            navigations++;
+            return { ok: () => browserStatus === 200, status: () => browserStatus };
+          },
+          url: () => url,
+          content: async () => html
+        })
+      })
+    })
+  });
+  try {
+    assert.deepEqual(list(await read(url)), expected.items);
+    status = 500;
+    await assert.rejects(read(url), /Source HTTP 500/);
+    assert.equal(navigations, 0);
+
+    status = 403;
+    assert.deepEqual(list(await read(url)), expected.items);
+    assert.equal(navigations, 1);
+
+    browserStatus = 403;
+    await assert.rejects(read(url), /Source HTTP 403/);
+    assert.equal(navigations, 2);
+  } finally {
+    await read.close();
+  }
+  assert.equal(closed, 1);
 });
 
 test("matches catalog and same-section aliases, including Hindi", () => {
