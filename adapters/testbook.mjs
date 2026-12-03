@@ -109,7 +109,11 @@ export function list(page) {
   }
   if (items.size) return [...items.values()];
   $("nav,footer,aside").remove();
-  $("h2 a[href], h3 a[href], a[href]:has(> h2, > h3), main li a[href], main p a[href], article li a[href], article p a[href]").each((_, el) => {
+  $(
+    "h2 a[href], h3 a[href], a[href]:has(> h2, > h3), " +
+    "main li a[href], main p a[href], article li a[href], article p a[href], " +
+    "a.tb-ssc-link[href], div.tb-rail-item a[href]"
+  ).each((_, el) => {
     const anchor = $(el);
     const href = anchor.attr("href");
     try {
