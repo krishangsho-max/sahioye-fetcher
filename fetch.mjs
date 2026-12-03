@@ -10,11 +10,26 @@ import { dataPath, exams, gate, git } from "./data.mjs";
 const data = resolve(process.env.DATA_CHECKOUT ?? "data");
 const artifacts = resolve("artifacts");
 const artifact_run_id = process.env.GITHUB_RUN_ID;
-if (!/^\d+$/.test(artifact_run_id ?? "")) throw Error("GITHUB_RUN_ID is required");
 const save = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value, null, 2) + "\n");
+const fetchFailed = "A fetch failed. No data PRs opened for this run.";
+
+function requireRunId() {
+  if (!/^\d+$/.test(artifact_run_id ?? "")) throw Error("GITHUB_RUN_ID is required");
+}
 
 async function prepare() {
-  await mkdir(artifacts, { recursive: true });
+  let failed = true;
+  try {
+    requireRunId();
+    failed = await prepareTasks();
+  } finally {
+    await mkdir(artifacts, { recursive: true });
+    await save(artifacts, "complete.json", { failed });
+  }
+  if (failed) process.exitCode = 1;
+}
+
+async function prepareTasks() {
   const catalog = await exams(data);
   const { open_tasks } = await call("get_my_tasks");
   const tasks = open_tasks.filter(task => ["fetch_competitor", "refetch"].includes(task.type) &&
@@ -72,26 +87,50 @@ async function prepare() {
       failed = true;
     }
   }
-  await save(artifacts, "complete.json", { failed });
-  if (failed) process.exitCode = 1;
+  return failed;
 }
 
 async function publish() {
-  const { failed } = JSON.parse(await readFile(join(artifacts, "complete.json"), "utf8"));
+  const complete = await readFile(join(artifacts, "complete.json"), "utf8").catch(error => {
+    if (error.code === "ENOENT") throw Error(fetchFailed);
+    throw error;
+  });
+  const { failed } = JSON.parse(complete);
+  let runs;
+  try {
+    requireRunId();
+    runs = await reportFailures(failed);
+  } catch (error) {
+    if (failed) throw Error(fetchFailed, { cause: error });
+    throw error;
+  }
+  if (failed) throw Error(fetchFailed);
+
+  // Recheck all proposals before the first write to GitHub.
+  await publishProposals(runs);
+}
+
+async function reportFailures(failed) {
   const dirs = (await readdir(artifacts)).filter(name => /^\d+$/.test(name)).sort((a, b) => Number(a) - Number(b));
-  const runs = await Promise.all(dirs.map(async name => {
+  const runs = (await Promise.all(dirs.map(async name => {
     const dir = join(artifacts, name);
-    return { dir, run: JSON.parse(await readFile(join(dir, "run.json"), "utf8")) };
-  }));
+    try {
+      return { dir, run: JSON.parse(await readFile(join(dir, "run.json"), "utf8")) };
+    } catch (error) {
+      if (failed && error.code === "ENOENT") return null;
+      throw error;
+    }
+  }))).filter(Boolean);
   for (const { run } of runs.filter(({ run }) => run.status === "failed")) {
     await call("submit_result", {
       task_id: run.task_id, result: JSON.stringify(run), error_code: run.error_code,
       fields_found: run.fields_found, artifact_run_id
     });
   }
-  if (failed) throw Error("A fetch failed. No data PRs opened for this run.");
+  return runs;
+}
 
-  // Recheck all proposals before the first write to GitHub.
+async function publishProposals(runs) {
   git(data, "fetch", "origin", "main:refs/remotes/origin/main");
   const ready = [];
   const catalog = await exams(data);
