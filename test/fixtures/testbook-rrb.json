@@ -1,0 +1,22 @@
+{
+  "triples": [
+    {
+      "section": "Recruitment Overview",
+      "label": "Advertisement Number",
+      "raw_value": "CEN 08/2099"
+    },
+    {
+      "section": "Important Dates",
+      "label": "Notification Date",
+      "raw_value": "2099-01-10"
+    },
+    {
+      "section": "Vacancy Details",
+      "label": "कुल रिक्तियां",
+      "raw_value": "1,250"
+    }
+  ],
+  "links": {},
+  "timestamps": [],
+  "items": []
+}
