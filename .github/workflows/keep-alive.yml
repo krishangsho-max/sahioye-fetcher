@@ -1,0 +1,35 @@
+name: Keep Alive
+
+on:
+  schedule:
+    - cron: '17 3 1 * *' # First day of each month, UTC
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keep-alive-main
+  cancel-in-progress: false
+
+jobs:
+  keep-alive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Record the current month
+        shell: bash
+        run: |
+          date -u +%Y-%m > .github/keep-alive.txt
+          git add -- .github/keep-alive.txt
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'chore: record monthly keep-alive'
+          git push origin HEAD:refs/heads/main
