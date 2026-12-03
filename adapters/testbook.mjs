@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
-import { setTimeout as sleep } from "node:timers/promises";
 import { load } from "cheerio";
-import { chromium } from "playwright";
+import { browserReader as createBrowserReader } from "./browser-reader.mjs";
 import { canonicalUrl, match } from "./sarkariresult.mjs";
 import labels from "../ref/labels.json" with { type: "json" };
 import { matchLabel, normalizeLabel } from "../normalize/labels.mjs";
@@ -24,47 +23,8 @@ function sourceUrl(value, base) {
   return href;
 }
 
-export function browserReader({ launch = () => chromium.launch(), wait = sleep, now = () => performance.now() } = {}) {
-  let browser;
-  let remaining = meta.max_pages;
-  let last = -Infinity;
-  let queue = Promise.resolve();
-  const read = value => {
-    const result = queue.then(async () => {
-      const url = sourceUrl(value);
-      if (!remaining) throw Error("Page limit reached");
-      remaining--;
-      browser ??= await launch();
-      await wait(Math.max(0, Math.ceil(last + meta.interval_ms - now())));
-      const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
-      let timer;
-      try {
-        await context.route("**/*", route =>
-          ["image", "font"].includes(route.request().resourceType()) ? route.abort() : route.continue());
-        const page = await context.newPage();
-        last = now();
-        const capture = async () => {
-          const response = await page.goto(url, { timeout: meta.timeout_ms, waitUntil: "load" });
-          if (!response?.ok()) throw Error(`Source HTTP ${response?.status()}`);
-          const finalUrl = sourceUrl(page.url());
-          return { url: finalUrl, html: await page.content() };
-        };
-        return await Promise.race([capture(), new Promise((_, reject) => {
-          timer = setTimeout(() => reject(Error("Testbook page timed out")), meta.timeout_ms);
-        })]);
-      } finally {
-        clearTimeout(timer);
-        await context.close();
-      }
-    });
-    queue = result.catch(() => {});
-    return result;
-  };
-  read.close = async () => {
-    await queue;
-    await browser?.close();
-  };
-  return read;
+export function browserReader(options) {
+  return createBrowserReader(meta, sourceUrl, options);
 }
 
 const clean = value => value.replace(/\s+/g, " ").trim();

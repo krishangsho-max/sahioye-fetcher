@@ -3,12 +3,13 @@ import { readFile, readdir } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import aliases from "../ref/exam-aliases.json" with { type: "json" };
+import { browserReader } from "./browser-reader.mjs";
 import { normalizeLabel, matchLabel } from "../normalize/labels.mjs";
 
 export const meta = {
   id: "sarkariresult", hosts: ["sarkariresult.com", "sarkariresults.org.in"], mode: "http",
   list_urls: { ssc: process.env.SSC_LIST_URL, rrb: process.env.RRB_LIST_URL },
-  interval_ms: 5000, max_pages: 30
+  interval_ms: 5000, max_pages: 30, timeout_ms: 30000
 };
 
 export function canonicalUrl(value, base) {
@@ -29,7 +30,7 @@ function sourceUrl(value, base) {
   return href;
 }
 
-export function httpReader({ request = fetch, wait = sleep, now = () => performance.now() } = {}) {
+export function httpReader({ request = fetch, wait = sleep, now = () => performance.now(), onForbidden } = {}) {
   let remaining = meta.max_pages;
   let last = -Infinity;
   let queue = Promise.resolve();
@@ -41,12 +42,28 @@ export function httpReader({ request = fetch, wait = sleep, now = () => performa
       await wait(Math.max(0, Math.ceil(last + meta.interval_ms - now())));
       last = now();
       const response = await request(url, { redirect: "error", signal: AbortSignal.timeout(20000) });
+      if (response.status === 403 && onForbidden) {
+        await response.body?.cancel();
+        await wait(Math.max(0, Math.ceil(last + meta.interval_ms - now())));
+        try {
+          return await onForbidden(url);
+        } finally {
+          last = now();
+        }
+      }
       if (!response.ok) throw Error(`Source HTTP ${response.status}`);
       return { url, html: await response.text() };
     });
     queue = read.catch(() => {});
     return read;
   };
+}
+
+export function listReader({ launch, ...options } = {}) {
+  const browser = browserReader(meta, sourceUrl, { ...options, launch });
+  const read = httpReader({ ...options, onForbidden: browser });
+  read.close = browser.close;
+  return read;
 }
 
 const text = node => node.text().replace(/\s+/g, " ").trim();
